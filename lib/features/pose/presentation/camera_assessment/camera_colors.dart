@@ -16,7 +16,6 @@ abstract final class CameraColors {
   static const chipMetric = Color(0xFFD8CFA8);
   static const caption = Color(0xFFE7EDEC);
 
-
   static const devBar = Color(0xFF3A1F70);
   static const devPanel = Color(0xFF211B33);
   static const devKey = Color(0xFFC9BEF0);
@@ -25,4 +24,31 @@ abstract final class CameraColors {
   static const devBad = Color(0xFFFF8A80);
   static const devGood = Color(0xFF69E39A);
   static const fpsBadge = Color(0xFF8B2020);
+}
+
+/// Palette for the step-by-step user-view camera screen.
+abstract final class CameraUserColors {
+  static const screen = Color(0xFF111816);
+  static const camera = Color(0xFF2A3633);
+
+  static const pendingBg = Color(0xFFFDE68A);
+  static const pendingInk = Color(0xFF422006);
+  static const passedBg = Color(0xFFBBF7D0);
+  static const passedInk = Color(0xFF14532D);
+  static const pausedBg = Color(0xFFE2E8F0);
+  static const pausedInk = Color(0xFF1E293B);
+
+  static const orange = Color(0xFFC2410C);
+  static const green = Color(0xFF15803D);
+  static const futureStep = Color(0xFF6B6146);
+
+  static const guidePending = Color(0xFFFB923C);
+  static const guideComplete = Color(0xFF4ADE80);
+
+  static const teal = Color(0xFF0E5A53);
+  static const tealInk = Color(0xFF0A4A44);
+  static const voiceOnBg = Color(0xFFE4F0ED);
+  static const voiceOffBg = Color(0xFFFEF3F2);
+  static const voiceOff = Color(0xFFB42318);
+  static const pauseInk = Color(0xFF13302D);
 }

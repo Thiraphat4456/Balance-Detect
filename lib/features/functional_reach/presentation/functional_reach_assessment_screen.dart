@@ -28,6 +28,7 @@ import 'package:balance_detect/features/pose/presentation/camera_assessment/came
 import 'package:balance_detect/features/pose/presentation/camera_assessment/camera_check_chips.dart';
 import 'package:balance_detect/features/pose/presentation/camera_assessment/camera_colors.dart';
 import 'package:balance_detect/features/pose/presentation/camera_assessment/camera_debug_panel.dart';
+import 'package:balance_detect/features/pose/presentation/camera_assessment/camera_user_step_layout.dart';
 import 'package:balance_detect/features/pose/presentation/pose_skeleton_overlay.dart';
 import 'package:balance_detect/features/pose/services/camera_pose_service.dart';
 import 'package:balance_detect/features/pose/services/camera_pose_service_factory.dart';
@@ -91,6 +92,7 @@ class _FunctionalReachAssessmentScreenState
   int? _readyCountdown;
   bool _voiceEnabled = true;
   bool _debugVisible = true;
+  bool _paused = false;
 
   @override
   void initState() {
@@ -141,6 +143,8 @@ class _FunctionalReachAssessmentScreenState
   void _onFrame(PoseFrame frame) {
     if (!mounted) return;
     _lastFrame = frame;
+    // While paused the test does not advance; the helper resumes it.
+    if (_paused) return;
     final validation = _poseValidationService.validate(
       frame,
       requireSideView: true,
@@ -183,11 +187,22 @@ class _FunctionalReachAssessmentScreenState
     } else if (activeState == FunctionalReachState.calibrating) {
       _processHeightCalibration(frame, validation);
     }
-    if (activeState == FunctionalReachState.baseline ||
-        activeState == FunctionalReachState.reaching) {
-      if (!validation.canStart) {
+    final reaching = activeState == FunctionalReachState.reaching;
+    final trackingOk = reaching
+        ? validation.canTrackReach
+        : validation.canStart;
+    if (activeState == FunctionalReachState.baseline || reaching) {
+      if (!trackingOk) {
         _poseLostFrames += 1;
         if (_poseLostFrames >= AssessmentConfig.poseLostFrameLimit) {
+          AppLogger.event('reach_pose_lost', <String, Object?>{
+            'state': activeState.name,
+            'body_visible': validation.bodyVisible,
+            'arm_visible': validation.armVisible,
+            'feet_visible': validation.feetVisible,
+            'side_view': validation.sideView,
+            'confidence': validation.confidence,
+          });
           _invalidate(InvalidReason.poseLost);
           return;
         }
@@ -248,15 +263,16 @@ class _FunctionalReachAssessmentScreenState
           }
         }
       }
-    } else if (activeState == FunctionalReachState.reaching &&
-        validation.canStart) {
+    } else if (reaching && trackingOk) {
       if (!posture.reachPointVisible) {
         _poseLostFrames += 1;
         if (_poseLostFrames >= AssessmentConfig.poseLostFrameLimit) {
           _invalidate(InvalidReason.poseLost);
           return;
         }
-        unawaited(_voiceGuidance.announce(posture.guidance));
+        unawaited(
+          _voiceGuidance.announce(FunctionalReachInstructions.reachPointPrompt),
+        );
         setState(() {});
         return;
       }
@@ -630,6 +646,31 @@ class _FunctionalReachAssessmentScreenState
     }
   }
 
+  void _togglePause() {
+    if (_stateMachine.state == FunctionalReachState.reaching) return;
+    if (!_paused) {
+      _cancelPositioningCountdown();
+      _cancelReadyCountdown();
+      _resetBaselineCapture();
+      _heightSpanSamples.clear();
+      _heightCalibrationStartedAt = null;
+      _heightCalibrationProgress = 0;
+      unawaited(_voiceGuidance.stop());
+      setState(() => _paused = true);
+      AppLogger.event('reach_paused', <String, Object?>{
+        'state': _stateMachine.state.name,
+      });
+      return;
+    }
+    setState(() => _paused = false);
+    AppLogger.event('reach_resumed', <String, Object?>{
+      'state': _stateMachine.state.name,
+    });
+    if (_voiceEnabled) {
+      unawaited(_voiceGuidance.announce(_userStepView.headline, force: true));
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
@@ -687,6 +728,26 @@ class _FunctionalReachAssessmentScreenState
     final aspectRatio = portrait
         ? 1 / controller.value.aspectRatio
         : controller.value.aspectRatio;
+    if (!developerMode) {
+      final view = _userStepView;
+      final reaching = _stateMachine.state == FunctionalReachState.reaching;
+      return CameraUserStepLayout(
+        steps: view.steps,
+        tone: view.tone,
+        boxContent: view.box,
+        count: view.count,
+        headline: view.headline,
+        stepKey: view.key,
+        semanticsLabel: view.semantics,
+        guideComplete: view.guideComplete,
+        preview: CameraPreview(controller),
+        previewAspectRatio: aspectRatio,
+        voiceEnabled: _voiceEnabled,
+        onToggleVoice: _toggleVoice,
+        paused: _paused,
+        onTogglePause: reaching ? null : _togglePause,
+      );
+    }
     final (icon, headline, subline) = _headerGuidance;
     return CameraAssessmentLayout(
       stepLabel: 'ขั้นที่ $_currentStep จาก 5: $_screenTitle',
@@ -766,8 +827,8 @@ class _FunctionalReachAssessmentScreenState
         if (!validation.sideView) {
           return (
             Icons.rotate_right_rounded,
-            'หันข้างเข้ากล้อง',
-            'ให้ไหล่ข้างหนึ่งหันเข้าหากล้อง',
+            'หันไปทางขวา',
+            'หันหน้าไปทางขวาของจอ ให้ไหล่ซ้ายหันเข้าหากล้อง',
           );
         }
         if (!validation.canStart) {
@@ -812,6 +873,171 @@ class _FunctionalReachAssessmentScreenState
         );
       default:
         return (Icons.info_outline_rounded, _screenTitle, null);
+    }
+  }
+
+  /// Maps the state machine onto the step-by-step user-view design.
+  _UserStepView get _userStepView {
+    const asks = [
+      'ถอยหลังให้เห็นทั้งตัว',
+      'ยกแขนระดับไหล่',
+      'ให้เห็นเท้า 2 ข้าง',
+      'หันไปทางขวา',
+    ];
+    final state = _stateMachine.state;
+    final positioning = state == FunctionalReachState.positioning;
+    final validation = _validation;
+    final checks = validation == null
+        ? const [false, false, false, false]
+        : [
+            validation.bodyVisible,
+            validation.armVisible,
+            validation.feetVisible,
+            validation.sideView,
+          ];
+    final firstFail = checks.indexOf(false);
+    final doneCount = positioning && firstFail != -1 ? firstFail : 4;
+    final steps = List<CameraStepState>.generate(
+      asks.length,
+      (i) => i < doneCount
+          ? CameraStepState.done
+          : i == doneCount
+          ? CameraStepState.current
+          : CameraStepState.future,
+    );
+    final guideComplete = !positioning || firstFail == -1;
+
+    _UserStepView view({
+      required CameraUserTone tone,
+      required CameraStepBoxContent box,
+      required String headline,
+      required String key,
+      String? semantics,
+      int? count,
+    }) => _UserStepView(
+      steps: steps,
+      tone: tone,
+      box: box,
+      headline: headline,
+      key: key,
+      semantics: semantics ?? headline,
+      count: count,
+      guideComplete: guideComplete,
+    );
+
+    if (_paused) {
+      return view(
+        tone: CameraUserTone.paused,
+        box: CameraStepBoxContent.paused,
+        headline: 'หยุดไว้ก่อน',
+        key: 'paused',
+      );
+    }
+
+    switch (state) {
+      case FunctionalReachState.positioning:
+        if (validation == null) {
+          return view(
+            tone: CameraUserTone.pending,
+            box: CameraStepBoxContent.none,
+            headline: 'กำลังค้นหา',
+            key: 'pos-search',
+          );
+        }
+        if (firstFail != -1) {
+          return view(
+            tone: CameraUserTone.pending,
+            box: CameraStepBoxContent.none,
+            headline: asks[firstFail],
+            key: 'pos-$firstFail',
+            semantics:
+                'ขั้นที่ ${firstFail + 1} จาก 4: ${asks[firstFail]} ยังไม่ผ่าน',
+          );
+        }
+        if (!validation.canStart) {
+          return view(
+            tone: CameraUserTone.pending,
+            box: CameraStepBoxContent.none,
+            headline: 'ภาพยังไม่ชัด',
+            key: 'pos-unclear',
+            semantics: 'ภาพยังไม่ชัด เพิ่มแสงและอยู่นิ่ง',
+          );
+        }
+        final countdown = _positioningCountdown;
+        if (countdown != null) {
+          return view(
+            tone: CameraUserTone.passed,
+            box: CameraStepBoxContent.count,
+            count: countdown,
+            headline: 'เริ่มวัดใน',
+            key: 'pos-count',
+            semantics: 'ครบทุกขั้นแล้ว เริ่มวัดใน $countdown',
+          );
+        }
+        return view(
+          tone: CameraUserTone.passed,
+          box: CameraStepBoxContent.check,
+          headline: 'พร้อมแล้ว',
+          key: 'pos-ready',
+        );
+      case FunctionalReachState.calibrating:
+        return view(
+          tone: CameraUserTone.passed,
+          box: CameraStepBoxContent.check,
+          headline: 'อยู่นิ่ง',
+          key: 'calibrating',
+          semantics: 'อยู่นิ่ง กำลังคำนวณระยะจากส่วนสูง',
+        );
+      case FunctionalReachState.baseline:
+        final ok = _postureValidation?.canMeasure ?? false;
+        return ok
+            ? view(
+                tone: CameraUserTone.passed,
+                box: CameraStepBoxContent.check,
+                headline: 'ค้างท่าไว้',
+                key: 'baseline-hold',
+              )
+            : view(
+                tone: CameraUserTone.pending,
+                box: CameraStepBoxContent.none,
+                headline: 'ยกแขนระดับไหล่',
+                key: 'baseline-arm',
+                semantics:
+                    _postureValidation?.guidance ??
+                    FunctionalReachInstructions.baselineDetail,
+              );
+      case FunctionalReachState.ready:
+        final countdown = _readyCountdown;
+        return countdown == null
+            ? view(
+                tone: CameraUserTone.passed,
+                box: CameraStepBoxContent.check,
+                headline: 'เตรียมเอื้อม',
+                key: 'ready',
+              )
+            : view(
+                tone: CameraUserTone.passed,
+                box: CameraStepBoxContent.count,
+                count: countdown,
+                headline: 'เริ่มวัดใน',
+                key: 'ready-count',
+                semantics: 'เริ่มวัดใน $countdown',
+              );
+      case FunctionalReachState.reaching:
+        return view(
+          tone: CameraUserTone.passed,
+          box: CameraStepBoxContent.reach,
+          headline: 'เอื้อมไปข้างหน้า',
+          key: 'reaching',
+          semantics: 'กำลังวัด เอื้อมไปข้างหน้าให้ไกลที่สุด',
+        );
+      default:
+        return view(
+          tone: CameraUserTone.pending,
+          box: CameraStepBoxContent.none,
+          headline: _screenTitle,
+          key: state.name,
+        );
     }
   }
 
@@ -1032,6 +1258,13 @@ class _FunctionalReachAssessmentScreenState
     if (!posture.landmarksReliable) {
       return (const Color(0xFFFF6259), 'จุดแขนฝั่งกล้องยังไม่ชัด');
     }
+    // Arm-to-torso angle is a start-posture check. Leaning forward during the
+    // reach legitimately opens this angle past 105°, so don't flag it then.
+    if (_stateMachine.state == FunctionalReachState.reaching) {
+      return posture.reachPointVisible
+          ? (const Color(0xFF55D982), 'กำลังติดตามข้อมือ')
+          : (const Color(0xFFFFC247), 'รอข้อมือเพื่อวัด');
+    }
     final angle = posture.armToTorsoAngleDegrees!;
     if (angle < AssessmentConfig.functionalReachArmToTorsoAngleMinDegrees) {
       return (const Color(0xFFFFC247), 'แขนยังไม่ตั้งฉาก');
@@ -1111,4 +1344,26 @@ class _FunctionalReachAssessmentScreenState
       ),
     );
   }
+}
+
+class _UserStepView {
+  const _UserStepView({
+    required this.steps,
+    required this.tone,
+    required this.box,
+    required this.headline,
+    required this.key,
+    required this.semantics,
+    required this.guideComplete,
+    this.count,
+  });
+
+  final List<CameraStepState> steps;
+  final CameraUserTone tone;
+  final CameraStepBoxContent box;
+  final String headline;
+  final String key;
+  final String semantics;
+  final bool guideComplete;
+  final int? count;
 }

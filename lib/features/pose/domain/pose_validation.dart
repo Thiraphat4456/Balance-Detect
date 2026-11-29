@@ -26,6 +26,13 @@ class PoseValidation {
       feetVisible &&
       sideView &&
       confidence >= AssessmentConfig.poseConfidenceThreshold;
+
+  /// Whether a reach already in progress can keep being measured.
+  ///
+  /// Side view is a setup requirement only: leaning and reaching rotates the
+  /// trunk, which spreads the occluded far shoulder/hip apart in the image even
+  /// though the camera-side landmarks used for measurement stay visible.
+  bool get canTrackReach => bodyVisible && armVisible && feetVisible;
 }
 
 class PoseValidationService {
