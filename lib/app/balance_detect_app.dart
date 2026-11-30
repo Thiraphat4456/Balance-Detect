@@ -7,7 +7,7 @@ class BalanceDetectApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
-    title: 'Balance Detect',
+    title: 'แอปวัดท่าทางการทรงตัว',
     debugShowCheckedModeBanner: false,
     theme: AppTheme.light,
     routerConfig: appRouter,
