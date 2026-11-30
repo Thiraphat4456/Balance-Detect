@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:balance_detect/core/theme/app_theme.dart';
+import 'package:balance_detect/features/home/presentation/sound_reminder_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -9,8 +11,26 @@ import 'package:go_router/go_router.dart';
 /// notice. On tall screens the card illustrations grow so the page fills the
 /// viewport exactly (no empty gap above the bottom navigation); on short
 /// screens the page scrolls with each illustration at its minimum height.
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+/// The sound reminder appears once per app launch, not on every return to Home.
+bool _soundReminderShownThisLaunch = false;
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    if (_soundReminderShownThisLaunch) return;
+    _soundReminderShownThisLaunch = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(showSoundReminderDialog(context));
+    });
+  }
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
