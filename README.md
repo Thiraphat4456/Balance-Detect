@@ -10,7 +10,7 @@ Balance Detect เป็นแอป Flutter สำหรับประเม�
 
 ## สถานะโครงการ
 
-โค้ดเป็น Android MVP/prototype ที่เชื่อม native camera, ML Kit, accelerometer, gyroscope และ SQLite จริงแล้ว Business logic ผ่าน automated tests และ Android build สามารถตรวจได้ด้วยคำสั่งด้านล่าง แต่ความแม่นยำของ computer vision และ motion thresholds ยังต้องทดสอบ/เก็บข้อมูลบนโทรศัพท์จริงหลายรุ่นและ validate เทียบ protocol มาตรฐานก่อนใช้งานภาคสนาม
+โค้ดเป็น Android MVP/prototype ที่เชื่อม native camera, MediaPipe Pose Landmarker (มี ML Kit เป็นทางเลือก), accelerometer, gyroscope และ SQLite จริงแล้ว Business logic ผ่าน automated tests และ Android build สามารถตรวจได้ด้วยคำสั่งด้านล่าง แต่ความแม่นยำของ computer vision และ motion thresholds ยังต้องทดสอบ/เก็บข้อมูลบนโทรศัพท์จริงหลายรุ่นและ validate เทียบ protocol มาตรฐานก่อนใช้งานภาคสนาม
 
 ## Toolchain
 
@@ -44,7 +44,7 @@ lib/
     functional_reach/          calibration, reach measurement, state/UI
     fullerton/                 step detection, scoring, state/UI
     tug/                       sensors, calibration, filtering, analyzer, state/UI
-    pose/                      pose domain, validation, Camera/ML Kit adapter
+    pose/                      pose domain, validation, Camera + MediaPipe/ML Kit adapter
     home/ history/ profile/
 ```
 
@@ -55,7 +55,8 @@ Business rules ไม่อยู่ใน Widget และ state transition ถ
 ตรวจ compatibility กับ Flutter/Dart toolchain ก่อนเพิ่ม และเลือก package ที่ยัง active ณ วันที่สร้างโปรเจกต์:
 
 - `camera` — official Flutter plugin; camera preview และ image stream พร้อม CameraX บน Android
-- `google_mlkit_pose_detection` — pose landmarks แบบ realtime ผ่าน native ML Kit; ทำงาน native ไม่ block Dart UI thread
+- `com.google.mediapipe:tasks-vision` 1.2.3 (Android Gradle dependency) — MediaPipe Pose Landmarker ซึ่งเป็น pose engine ค่าเริ่มต้น เรียกผ่าน platform channel (ดูหัวข้อ Pose Engine)
+- `google_mlkit_pose_detection` — pose engine ทางเลือก (ML Kit accurate model); ใช้เมื่อปิด MediaPipe ใน debug build หรือรันบนแพลตฟอร์มที่ไม่ใช่ Android
 - `sensors_plus` — maintained Flutter Community plugin สำหรับ accelerometer/gyroscope stream พร้อม timestamp และ sampling period
 - `sqflite` — local SQLite ที่เสถียรสำหรับ Android/iOS; data ยังคงอยู่หลังปิดแอป
 - `flutter_riverpod` — dependency/state boundary ที่ test ได้และเหมาะกับ feature-first project
@@ -64,7 +65,26 @@ Business rules ไม่อยู่ใน Widget และ state transition ถ
 - `permission_handler` 12.0.3 — runtime camera permission, permanent-denial handling และเปิด app settings; pin รุ่นนี้เพราะ 13.x ที่เพิ่งออกต้อง compileSdk 37 ขณะที่ Flutter 3.44 template/AGP 9.0.1 รองรับ compileSdk แนะนำสูงสุด 36
 - `path` — ประกอบ database path โดยไม่อาศัย transitive import
 
-Exact resolved versions อยู่ใน `pubspec.lock` การอัปเกรด camera/ML Kit/sensor package ต้อง build และทดสอบบนอุปกรณ์จริงใหม่เสมอ เพราะ native image format, orientation และ sensor behavior อาจเปลี่ยนได้
+Exact resolved versions อยู่ใน `pubspec.lock` การอัปเกรด camera/MediaPipe/ML Kit/sensor package ต้อง build และทดสอบบนอุปกรณ์จริงใหม่เสมอ เพราะ native image format, orientation และ sensor behavior อาจเปลี่ยนได้
+
+## Pose Engine
+
+แบบทดสอบที่ใช้กล้อง (Functional Reach และ Fullerton) รับข้อมูลผ่าน interface `CameraPoseService` เดียวกัน เลือก engine โดย `createCameraPoseService`
+
+| | MediaPipe (ค่าเริ่มต้น) | ML Kit (ทางเลือก) |
+|---|---|---|
+| โมเดล | `pose_landmarker_full.task` | `PoseDetectionModel.accurate`, stream mode |
+| การทำงาน | Kotlin `PoseLandmarkerBridge` ผ่าน channel `com.balancedetect/pose` บน background thread | plugin `google_mlkit_pose_detection` |
+| Delegate | ลอง GPU ก่อน ถ้าใช้ไม่ได้จะใช้ CPU | จัดการโดย ML Kit |
+| ค่า confidence ของ landmark | `visibility` | `likelihood` |
+| แพลตฟอร์ม | Android เท่านั้น | ใช้เป็น fallback เมื่อไม่ใช่ Android |
+
+- ทั้งสอง engine ใช้กล้องหน้าเป็นหลัก ภาพ `ResolutionPreset.medium`, throttle ตาม `cameraFrameInterval` (100 ms) และ `PoseFrameSmoother` ชุดเดียวกัน
+- MediaPipe ทำงานใน VIDEO mode ตรวจ 1 คน; ค่า minimum detection/presence/tracking confidence = 0.5 และ bridge หมุนภาพ NV21 ให้ตั้งตรงก่อน inference
+- แอปใช้ landmark 2D แบบ normalized เท่านั้น; `worldLandmarks` ถูกส่งกลับจาก native แต่ยังไม่ถูกใช้คำนวณ
+- มีไฟล์ `pose_landmarker_lite.task` อยู่ใน assets แต่แอปยังไม่ได้เรียกใช้
+- สลับ engine ได้จากหน้า Profile เฉพาะ debug build (มีผลกับการทดสอบครั้งถัดไป และไม่จำค่าหลังปิดแอป)
+- `visibility` และ `likelihood` ไม่ใช่ค่าเดียวกัน แต่ปัจจุบันใช้ `poseConfidenceThreshold` เดียวกัน จึงต้อง validate แยกตาม engine
 
 ## Setup และ Run Android
 
@@ -124,13 +144,13 @@ positioning → calibrating → baseline → ready → reaching → completed
                                   ↘ invalid/error
 ```
 
-1. CameraX ส่ง NV21 medium-resolution image stream เข้า ML Kit base pose model
+1. CameraX ส่ง NV21 medium-resolution image stream เข้า pose engine ที่เลือก (ค่าเริ่มต้น MediaPipe Pose Landmarker full; ดูหัวข้อ Pose Engine)
 2. มี backpressure: ประมวลผลทีละเฟรม และ throttle ตามค่ากลางใน `AssessmentConfig`
 3. Pose validation ตรวจ shoulder, elbow, wrist, hip, knee, ankle, heel, foot index, confidence และ side-view geometry; ใน Functional Reach ด่านจัดตำแหน่งใช้ไหล่–ข้อศอกเป็นหลัก และข้อมือจะถูกขอเฉพาะก่อนวัดระยะจริง
 4. Intro ขอส่วนสูงผู้ทดสอบเป็นเซนติเมตรก่อนเปิดกล้อง
 5. หลังจัดตำแหน่ง ระบบเก็บ shoulder-to-ankle span หลายเฟรม แล้วใช้ anthropometric prior ใน `AnthropometricHeightCalibrationService` ประมาณสเกลจากส่วนสูงที่กรอก พร้อมชดเชยอัตราส่วนกว้าง/สูงของภาพก่อนนำสเกลแนวตั้งมาใช้กับระยะเอื้อมแนวนอน
 6. `CalibrationRecord` เก็บ `anthropometricBodyHeight`, ส่วนสูงอ้างอิง, scale, timestamp และ confidence; `ExplicitDistanceCalibrationService` ยังอยู่ใน domain สำหรับ fallback/การทดลองที่ต้องการวัตถุอ้างอิง
-7. ก่อนเก็บ baseline ผู้ทดสอบยกเฉพาะแขนฝั่งกล้อง กำมือ และปล่อยแขนอีกข้างไว้ข้างลำตัว ระบบตรวจไหล่–ข้อศอกเพื่อจัดท่าก่อน และเมื่อเริ่มวัดจะขอให้ข้อมือฝั่งกล้องอยู่ในกรอบเพื่อคำนวณระยะ จากนั้นคำนวณมุม hip-shoulder-elbow และ shoulder-elbow-wrist โดยชดเชยอัตราส่วนภาพ รอให้ต้นแขนอยู่ใกล้ 90 องศาและข้อศอกเหยียด พร้อม checklist/เสียงบอกให้ยกแขน ลดแขน หรือเหยียดข้อศอก (โมเดล pose ไม่มีจุดนิ้วมือและไม่ใช้แขนฝั่งถูกบัง จึงแนะนำแต่ไม่อ้างว่าตรวจสองเงื่อนไขนั้นได้)
+7. ก่อนเก็บ baseline ผู้ทดสอบยกเฉพาะแขนฝั่งกล้อง กำมือ และปล่อยแขนอีกข้างไว้ข้างลำตัว ระบบตรวจไหล่–ข้อศอกเพื่อจัดท่าก่อน และเมื่อเริ่มวัดจะขอให้ข้อมือฝั่งกล้องอยู่ในกรอบเพื่อคำนวณระยะ จากนั้นคำนวณมุม hip-shoulder-elbow และ shoulder-elbow-wrist โดยชดเชยอัตราส่วนภาพ รอให้ต้นแขนอยู่ใกล้ 90 องศาและข้อศอกเหยียด พร้อม checklist/เสียงบอกให้ยกแขน ลดแขน หรือเหยียดข้อศอก (Functional Reach ไม่ได้ตรวจรูปมือและไม่ใช้แขนฝั่งถูกบัง จึงแนะนำแต่ไม่อ้างว่าตรวจสองเงื่อนไขนั้นได้)
 8. ล็อกข้างของแขนที่ใช้วัดจากเฟรมแรกที่ท่าผ่าน แล้วใช้ข้อมือข้างเดิมตลอด baseline และช่วงเอื้อม เพื่อไม่ให้ confidence ที่สลับซ้าย/ขวาทำให้ตำแหน่งกระโดด
 9. เก็บ wrist/feet baseline หลายเฟรมมากกว่า 2 วินาที ตรวจ maximum jitter ก่อนยอมรับ หากท่าแขนหลุดระหว่างเก็บ baseline จะล้างตัวอย่างเดิมและเริ่มเก็บใหม่
 10. ช่วง reach ใช้ moving average ของ wrist และคำนวณ horizontal displacement จาก baseline ผ่าน calibration scale
@@ -149,7 +169,7 @@ Prototype นี้ครอบคลุมเฉพาะท่า `Reach forwa
 1. รับส่วนสูง 100–230 ซม. แล้วบังคับมุมกล้องด้านข้าง ให้เห็นร่างกาย แขนข้างกล้อง ปลายนิ้ว และเท้าทั้งสองข้าง
 2. คาลิเบรตตำแหน่งเริ่มต้นของเท้าแต่ละข้างจาก ankle + heel + foot index หลายเฟรมจริง ไม่ใช้วงวางเท้าพิกัดตายตัว และปฏิเสธ baseline ที่ jitter สูง
 3. ใช้ shoulder-to-ankle span หลายเฟรมกับส่วนสูงที่กรอกเพื่อประมาณสเกลเซนติเมตรในภาพ
-4. ล็อกแขนข้างกล้องเพียงข้างเดียว ตรวจ hip–shoulder–elbow ใกล้ 90°, ข้อศอกเหยียด และใช้ ML Kit left/right index landmark เป็นปลายนิ้วโดยไม่แทนด้วย wrist แบบเงียบ ๆ
+4. ล็อกแขนข้างกล้องเพียงข้างเดียว ตรวจ hip–shoulder–elbow ใกล้ 90°, ข้อศอกเหยียด และใช้ left/right index landmark ของ pose engine เป็นปลายนิ้วโดยไม่แทนด้วย wrist แบบเงียบ ๆ
 5. เก็บปลายนิ้วหลายเฟรม เมื่อท่านิ่งจึงสร้างเป้าหมายเสมือนตามแนว shoulder→fingertip และตรึงพิกัดไว้ตลอดการเอื้อม ไม่ให้เป้าหมายตามมือ
 6. ระยะมาตรฐาน FAB คือ 10 นิ้ว (25.4 ซม.) จากปลายนิ้ว ส่วนโหมด 1 ฟุต (30.48 ซม.) ที่เพิ่มตามข้อกำหนดผู้ใช้ถูกแสดงชัดว่าเป็น Modified FAB และไม่ควรเทียบกับค่าอ้างอิงมาตรฐานโดยตรง
 7. เป้าหมายและการคำนวณระยะชดเชย image aspect ratio และใช้พิกัดหลัง front-camera mirror/rotation mapper ชุดเดียวกับ preview; หากเป้าหมายอยู่นอกภาพจะให้จัดตำแหน่งใหม่แทนการ clamp
@@ -275,13 +295,14 @@ Automated tests ครอบคลุม:
 
 - แอปนี้เป็น prototype / screening tool ไม่ใช่อุปกรณ์การแพทย์และไม่วินิจฉัยโรค
 - ค่า threshold 7 นิ้วและ 13.5 วินาทีมาจาก requirement ของโครงการ ไม่ได้ทำให้อัลกอริทึมนี้เป็น clinically validated implementation โดยอัตโนมัติ
-- ML Kit landmark accuracy แปรตามแสง เสื้อผ้า มุมกล้อง body occlusion และรุ่นอุปกรณ์
+- Landmark accuracy ของ pose engine (MediaPipe/ML Kit) แปรตามแสง เสื้อผ้า มุมกล้อง body occlusion และรุ่นอุปกรณ์
 - Explicit reference calibration แปรตาม perspective, reference placement และการขยับกล้อง ต้องพัฒนาวิธี calibration/validation ที่ควบคุมมากขึ้นสำหรับงานวิจัย
 - Anthropometric height calibration ใน MVP ใช้ shoulder-to-ankle span และ fraction ที่กำหนดใน `AssessmentConfig` เป็น prior ไม่ใช่การวัดส่วนสูงโดยตรง จึงยังมี error จากสัดส่วนบุคคล มุมกล้อง การเอนตัว และการบัง landmark; ต้อง validate เทียบกับไม้บรรทัด, RGB-D หรือ motion-capture ก่อนใช้แทน explicit reference ในงานคลินิก
-- Functional Reach foot detector ตั้งใจยืนยันเฉพาะการเคลื่อนที่ที่ชัดและต่อเนื่องเพื่อทนต่อ ML Kit landmark jitter จึงต้องเก็บข้อมูลจริงเพื่อประเมินทั้ง false-positive และ false-negative ก่อนกำหนด threshold ทางคลินิก
+- Functional Reach foot detector ตั้งใจยืนยันเฉพาะการเคลื่อนที่ที่ชัดและต่อเนื่องเพื่อทนต่อ landmark jitter จึงต้องเก็บข้อมูลจริงเพื่อประเมินทั้ง false-positive และ false-negative ก่อนกำหนด threshold ทางคลินิก
 - เกณฑ์ท่าเริ่มต้น 75-105 องศาที่หัวไหล่และอย่างน้อย 150 องศาที่ข้อศอกเป็น tolerance สำหรับ computer vision ไม่ใช่ clinical cutoff ต้อง validate กับวิดีโอที่มีผู้เชี่ยวชาญกำกับก่อนใช้คัดกรองจริง รายละเอียดการทบทวน prior art อยู่ใน `docs/external-implementation-review.md`
 - Fullerton implementation เป็น calibrated 2D camera overlay ไม่ใช่ world-space AR: กล้อง RGB หน้าเพียงตัวเดียวและ anthropometric height prior ไม่สามารถรับรองระยะลึกจริง 25.4/30.48 ซม. ได้ ต้อง validate เทียบ ruler/marker หรือ motion capture และใช้ดินสอจริงหากต้องการทำตาม protocol มาตรฐาน
 - Fullerton step detector เป็น temporal prototype และประเมิน reach task เดียว ไม่ใช่ Fullerton Advanced Balance Scale ฉบับเต็ม; โหมด 1 ฟุตเป็น Modified FAB และคะแนนไม่ควรนำไปเทียบเกณฑ์มาตรฐานโดยไม่มี validation ใหม่
 - TUG motion detector ต้องเก็บ labeled sensor data จากผู้ใช้จริงหลายรูปร่าง รูปแบบการเดิน ตำแหน่งโทรศัพท์ และรุ่นอุปกรณ์ เพื่อ tune/validate sensitivity และ specificity
+- ผลที่บันทึกใน SQLite ยังไม่ระบุว่าใช้ pose engine ใด หากเก็บข้อมูลวิจัยต้องจด engine แยกไว้ และไม่ควรรวมผลจากต่าง engine โดยไม่ validate
 - Automated tests ยืนยัน business rules และ deterministic algorithms แต่ไม่ทดแทน camera/sensor integration test บน physical phone
 - ก่อนใช้ทางคลินิกต้องทำ protocol validation, usability/safety review, data governance/privacy review และ regulatory assessment ที่เกี่ยวข้อง

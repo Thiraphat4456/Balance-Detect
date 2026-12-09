@@ -52,3 +52,20 @@ validation with labeled recordings and real participants.
 - Knee and trunk-compensation checks: missing landmarks currently pass some of
   those checks in the reviewed prototype, while trunk rotation detection is not
   active. They need a defined protocol and labeled validation before use.
+
+## Update (2026-12-09): MediaPipe adopted
+
+The sections above record the decisions made on 2026-08-27. Two of them no
+longer describe the app:
+
+- MediaPipe Pose Landmarker is now the default pose engine on Android (commit
+  `cad7dbb`, 2026-11-14). It runs through `PoseLandmarkerBridge.kt` with
+  `com.google.mediapipe:tasks-vision:1.2.3`.
+- `pose_landmarker_full.task` and `pose_landmarker_lite.task` are now bundled in
+  `android/app/src/main/assets/`. Only the full model is used.
+- ML Kit remains available as an alternative engine.
+
+Still to be recorded by the project team:
+
+- Why the decision changed, with any comparison measurements.
+- Where each model file was downloaded from, its version, and its license.
